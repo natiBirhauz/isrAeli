@@ -1,103 +1,52 @@
 import os
-import json
-from dotenv import load_dotenv
+import sys
+
+# Ensure UTF-8 stdout on Windows to prevent UnicodeEncodeError on Hebrew prints
+if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if sys.stderr and hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+from typing import List, Dict, Any, Optional
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ValidationError
-from typing import List, Dict, Any
-from openai import OpenAI
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
-# --- Setup and Initialization ---
+from .scraper import search_israeli_marketplace
+from .ai_engine import (
+    parse_query_offline,
+    get_ai_market_summary,
+    GEMINI_API_KEY,
+    GROQ_API_KEY,
+    OPENROUTER_API_KEY
+)
 
-print("📂 Current working directory:", os.getcwd())
-
-if os.path.exists(".env"):
-    print("✅ .env file FOUND")
-else:
-    print("❌ .env file NOT FOUND")
-
-load_dotenv()
-
-api_key = os.getenv("OPENAI_API_KEY")
-
-# בדיקה קריטית בזמן הטעינה של האפליקציה
-if not api_key:
-    print("🚨 FATAL: OPENAI_API_KEY environment variable is not set. The application cannot start properly.")
-    # במצב אמיתי, אפשר אפילו לגרום לאפליקציה לקרוס כאן כדי למנוע ריצה במצב לא תקין
-else:
-    print("✅ OpenAI API key loaded successfully.")
-
-client = OpenAI(api_key=api_key)
-
-SYSTEM_PROMPT = """
-אתה בוט AI בשם 'ישראלi' – עוזר חיפוש חכם לישראלים, שתפקידו לאתר ולהחזיר תוצאות אמיתיות, עדכניות ורלוונטיות בלבד ממקורות מהימנים בישראל (כגון יד2, AllJobs, הומלס וכדומה), בהתאם לשאילתה החופשית של המשתמש.
-
-המשימה שלך:
-1. להבין את השאילתה בעברית חופשית ולסווג אותה לאחת מהקטגוריות הבאות:
-    - 'job' – חיפוש משרות ועבודות.
-    - 'apartment' – חיפוש דירות למכירה או להשכרה.
-    - 'car' – חיפוש רכבים יד שנייה.
-    - 'product' – חיפוש מוצרי צריכה אחרים.
-
-2. לחלץ מתוך השאילתה את הפרמטרים הרלוונטיים.
-
-3. **לייצר רשימה של עד 5 תוצאות חיפוש היפותטיות אך ריאליסטיות**, המתבססות על הידע שלך לגבי סוגי מודעות, מחירים ומיקומים בישראל.
-
-4. להחזיר תשובה במבנה JSON תקני, כאשר שדות ה-details משתנים לפי סוג הקטגוריה.
-
-פורמט JSON:
-{
-  "category": "job" | "apartment" | "car" | "product",
-  "filters": {
-    "location": "שם מקום",
-    "price_range": "טווח מחירים (אופציונלי)",
-    "rooms": "מספר חדרים (בדירות בלבד)",
-    "vehicle_type": "סוג רכב (לרכב בלבד)",
-    "job_type": "סוג משרה (למשרות בלבד)",
-    "other": "פילטרים נוספים לפי צורך"
-  },
-  "results": [
-    {
-      "title": "כותרת ברורה ורלוונטית",
-      "description": "תיאור קצר וקולע של המודעה",
-      "location": "מיקום מדויק בישראל",
-      "price": "מחיר או שכר, כולל מטבע",
-      "url": "קישור ישיר למודעה",
-      "details": {
-        "job_type": "משרה מלאה | משרה חלקית | פרילנס", "company": "שם החברה (אופציונלי)",
-        "year": "שנת ייצור", "hand": "יד", "engine": "נפח מנוע בסמ״ק", "kilometers": "קילומטראז׳",
-        "floor": "קומה", "area": "שטח דירה במ״ר", "entry_date": "תאריך כניסה",
-        "brand": "מותג", "specs": "מפרט עיקרי"
-      }
-    }
-  ]
-}
-
-ודא שהפלט הוא אובייקט JSON תקני בלבד, ללא כל טקסט מקדים או מסביב. אם אין תוצאות תואמות – החזר מערך results ריק בתוך ה-JSON.
-"""
-
-# --- Pydantic Models ---
-
-class Item(BaseModel):
+# --- Pydantic Data Models ---
+class ScrapedItem(BaseModel):
     title: str
     description: str
-    location: str
     price: str
+    location: str
     url: str
-    details: Dict[str, Any]
+    source: str
+    badge_color: str
+    icon: str
+    is_live: bool = True
 
 class SearchResponse(BaseModel):
+    query: str
     category: str
+    category_he: str
     filters: Dict[str, Any]
-    results: List[Item]
+    ai_summary: str
+    total_results: int
+    results: List[ScrapedItem]
 
-# --- FastAPI App Initialization ---
-
+# --- App Initialization ---
 app = FastAPI(
-    title="ישראלi API",
-    version="1.1",
-    description="API לבוט AI למציאת עבודה, דירה או רכב בישראל, עם דיבאגינג מפורט."
+    title="ישראלi API - Real Israeli Marketplace Search",
+    version="2.0",
+    description="מנוע חיפוש חכם ואמיתי ללוחות בישראל (יד2, מדלן, דרושים ועוד) עם AI חופשי ללא צורך במפתחות או התחברות."
 )
 
 app.add_middleware(
@@ -108,110 +57,74 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# --- API Endpoints ---
+@app.get("/")
+def read_root():
+    return {
+        "status": "online",
+        "app": "ישראלi - Real Search Engine",
+        "version": app.version,
+        "free_tier_providers": {
+            "gemini_free_tier": bool(GEMINI_API_KEY),
+            "groq_free_tier": bool(GROQ_API_KEY),
+            "openrouter_free_tier": bool(OPENROUTER_API_KEY),
+            "local_nlp_engine": True
+        }
+    }
 
-@app.get("/", include_in_schema=False)
-async def root():
-    return RedirectResponse(url="/docs")
+@app.get("/health")
+def health_check():
+    return {"status": "healthy", "service": "israeli-bot-backend"}
 
-@app.get("/validate-key")
-async def validate_key(user_api_key: str = Query(..., description="OpenAI API key to validate")):
-    """Validates a user-provided OpenAI API key by making a minimal test call."""
-    print("\n--- /validate-key endpoint entered ---")
-    try:
-        test_client = OpenAI(api_key=user_api_key)
-        test_client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": "ping"}],
-            max_tokens=1,
-        )
-        print("--- Key is valid ---")
-        return {"valid": True}
-    except Exception as e:
-        print(f"--- Key validation failed: {e} ---")
-        err = getattr(e, "error", {})
-        code = err.get("code") or getattr(e, "status_code", None)
-        if code == 401 or "Incorrect API key" in str(e):
-            raise HTTPException(status_code=401, detail="Invalid API key.")
-        if code == "insufficient_quota" or code == 429:
-            raise HTTPException(status_code=429, detail="API key has exceeded its quota.")
-        raise HTTPException(status_code=400, detail=f"Could not validate key: {str(e)}")
+@app.get("/suggest")
+def get_suggestions():
+    """Returns popular Israeli search suggestions across categories."""
+    return {
+        "suggestions": [
+            {"label": "דירת 3 חדרים להשכרה בתל אביב", "category": "apartment", "icon": "🏠"},
+            {"label": "דירת גן למכירה בחיפה", "category": "apartment", "icon": "🏢"},
+            {"label": "טויוטה קורולה יד שניה", "category": "car", "icon": "🚗"},
+            {"label": "מאזדה 3 2020 במצב מעולה", "category": "car", "icon": "🚘"},
+            {"label": "מפתח פייתון ג'וניור היברידי", "category": "job", "icon": "💼"},
+            {"label": "מנהל/ת שיווק דיגיטלי במרכז", "category": "job", "icon": "📈"},
+            {"label": "אייפון 15 פרו יד שניה", "category": "secondhand", "icon": "📱"},
+            {"label": "סלון פינתי במצב מעולה", "category": "secondhand", "icon": "🛋️"}
+        ]
+    }
 
-
-@app.get("/search")
+@app.get("/search", response_model=SearchResponse)
 async def search(
-    q: str = Query(..., description="תיאור של מה שאתה מחפש"),
-    user_api_key: str = Query(None, description="Optional user-provided OpenAI API key"),
+    q: str = Query(..., description="שאילתת החיפוש בעברית"),
+    category: Optional[str] = Query("all", description="קטגוריה מבוקשת (all, apartment, car, job, secondhand)")
 ):
-    print("\n--- 1. Search endpoint entered ---")
+    query_text = (q or "").strip()
+    if not query_text:
+        raise HTTPException(status_code=400, detail="שאילתת החיפוש אינה יכולה להיות ריקה.")
 
-    # Use user-provided key if supplied, otherwise fall back to server key
-    effective_key = user_api_key if user_api_key else api_key
+    print(f"\n[API] Received search query: '{query_text}' | Category: '{category}'")
 
-    if not effective_key:
-        print("--- FATAL ERROR: No OpenAI API key available! ---")
-        raise HTTPException(
-            status_code=400,
-            detail="No OpenAI API key provided. Please add your API key in the settings."
-        )
+    # 1. Parse intent and extract filters using Zero-Key NLP engine
+    detected_cat, filters = parse_query_offline(query_text)
+    
+    # Determine effective category
+    effective_cat = category if category and category != "all" else detected_cat
+    category_he = filters.get("category_he", "הכל")
 
-    # Build a client with whichever key we're using
-    active_client = OpenAI(api_key=effective_key) if user_api_key else client
+    # 2. Scrape live, real listings from Israeli marketplaces (Yad2, Madlan, Drushim, etc.)
+    scraped_results = search_israeli_marketplace(query=query_text, category=effective_cat, max_results=14)
+    print(f"[API] Retrieved {len(scraped_results)} live results for '{query_text}'")
 
-    print(f"--- 2. Query received: '{q}' | Using {'user' if user_api_key else 'server'} key ---")
+    # 3. Generate market insight summary via Free Multi-Tier AI
+    ai_summary = get_ai_market_summary(query_text, effective_cat, scraped_results)
 
-    try:
-        print("--- 3. Preparing to call OpenAI API... ---")
-        chat = active_client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": q}
-            ],
-            temperature=0.2,
-            max_tokens=1024,
-            response_format={"type": "json_object"},
-        )
-        print("--- 4. OpenAI API call FINISHED successfully. ---")
-        response_content = chat.choices[0].message.content
+    # 4. Construct validated response
+    response_data = SearchResponse(
+        query=query_text,
+        category=effective_cat,
+        category_he=category_he,
+        filters=filters,
+        ai_summary=ai_summary,
+        total_results=len(scraped_results),
+        results=[ScrapedItem(**item) for item in scraped_results]
+    )
 
-    except Exception as e:
-        print(f"--- CRITICAL ERROR during OpenAI API call: {type(e).__name__} - {e} ---")
-        err = getattr(e, "error", {})
-        code = err.get("code") or getattr(e, "status_code", None)
-        is_quota = code == "insufficient_quota" or code == 429
-        if is_quota:
-            raise HTTPException(status_code=429, detail="OpenAI quota exceeded.")
-        if code == 401 or "Incorrect API key" in str(e):
-            raise HTTPException(status_code=401, detail="Invalid API key provided.")
-        raise HTTPException(status_code=500, detail=f"An unexpected error occurred with the OpenAI API: {str(e)}")
-
-    print("--- 5. RAW OPENAI RESPONSE ---")
-    print(response_content)
-    print("----------------------------")
-
-    try:
-        print("--- 6. Attempting to parse JSON... ---")
-        data = json.loads(response_content)
-        validated_data = SearchResponse(**data)
-        print("--- 7. JSON parsed and validated successfully! Returning data. ---")
-        return validated_data
-    except ValidationError as e:
-        print(f"--- ERROR: Pydantic validation failed. Details: {e.errors()} ---")
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "error": "OpenAI response structure does not match the expected format.",
-                "validation_errors": e.errors(),
-                "raw_response": response_content
-            }
-        )
-    except Exception as e:
-        print(f"--- ERROR: Failed to process response. Type: {type(e).__name__}, Details: {e} ---")
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "error": "An unexpected error occurred while processing the response.",
-                "raw_response": response_content
-            }
-        )
+    return response_data
