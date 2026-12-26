@@ -25,15 +25,15 @@ def extract_price(text: str) -> Optional[str]:
     """Extracts Israeli Shekel prices or salary ranges from text."""
     patterns = [
         r'(?:₪\s*[\d,]+(?:\.\d{2})?)',
-        r'(?:[\d,]+(?:\.\d{2})?\s*(?:₪|ש"ח|שקלים))',
-        r'(?:שכר\s*[:\-]?\s*[\d,]+(?:\s*[-–]\s*[\d,]+)?(?:\s*ש"ח|\s*₪)?)',
-        r'(?:מחיר\s*[:\-]?\s*[\d,]+(?:\s*ש"ח|\s*₪)?)'
+        r'(?:[\d,]+(?:\.\d{2})?\s*(?:₪|ש"ח|ש״ח|שקלים|שקל))',
+        r'(?:שכר\s*[:\-]?\s*[\d,]+(?:\s*[-–]\s*[\d,]+)?(?:\s*ש"ח|\s*ש״ח|\s*₪)?)',
+        r'(?:מחיר\s*[:\-]?\s*[\d,]+(?:\s*ש"ח|\s*ש״ח|\s*₪)?)'
     ]
     for pat in patterns:
         m = re.search(pat, text)
         if m:
             val = m.group(0).strip()
-            if not any(c in val for c in ['₪', 'ש"ח', 'שקלים']):
+            if not any(c in val for c in ['₪', 'ש"ח', 'ש״ח', 'שקלים', 'שקל']):
                 val = f"{val} ₪"
             return val
     return None
@@ -84,6 +84,14 @@ ISRAELI_MARKETPLACE_DOMAINS = {
 }
 
 
+def is_facebook_marketplace(url: str) -> bool:
+    """Explicitly allow Facebook Marketplace listings while blocking regular social posts/profiles."""
+    parsed = urlparse(url)
+    domain = parsed.netloc.lower()
+    path = parsed.path.lower()
+    return (domain == "facebook.com" or domain.endswith(".facebook.com")) and "/marketplace" in path
+
+
 def is_blocked_url(url: str) -> bool:
     """Blocks non-marketplace noise sites like Reddit, Wikipedia, social media, news, and login pages."""
     parsed = urlparse(url)
@@ -91,6 +99,8 @@ def is_blocked_url(url: str) -> bool:
     path = parsed.path.lower()
     if not domain:
         return True
+    if is_facebook_marketplace(url):
+        return False
     if domain.startswith("auth.") or "/login" in path or "/signin" in path:
         return True
     return any(domain == bad or domain.endswith("." + bad) for bad in BLOCKED_DOMAINS)
@@ -98,6 +108,8 @@ def is_blocked_url(url: str) -> bool:
 
 def extract_source_info(url: str) -> Dict[str, Any]:
     """Extracts platform source name, brand badge color, and marketplace priority."""
+    if is_facebook_marketplace(url):
+        return {"source": "Facebook Marketplace", "badge_color": "blue", "icon": "facebook", "priority": 9}
     domain = urlparse(url).netloc.lower()
     for dom_key, meta in ISRAELI_MARKETPLACE_DOMAINS.items():
         if dom_key in domain:
@@ -156,9 +168,10 @@ def build_search_queries(query: str, category: str = "all") -> List[str]:
         queries.append(f"site:alljobs.co.il {short_q}")
         queries.append(f"דרושים {short_q} משרות")
     elif cat == "secondhand":
-        queries.append(f"site:zap.co.il {short_q}")
-        queries.append(f"{short_q} מחיר לקנייה ישראל")
         queries.append(f"site:yad2.co.il {short_q}")
+        queries.append(f"site:facebook.com/marketplace {short_q}")
+        queries.append(f"site:zap.co.il {short_q}")
+        queries.append(f"{short_q} יד שניה מחיר ישראל")
     else:
         queries.append(f"site:zap.co.il {short_q}")
         queries.append(f"{short_q} מחיר לקנייה ישראל")
@@ -181,12 +194,15 @@ def search_israeli_marketplace(query: str, category: str = "all", max_results: i
     seen_urls = set()
     items = []
 
+    per_query_cap = max(4, (max_results // max(1, len(search_queries))) + 2)
+
     for sq in search_queries:
-        if len(items) >= max_results:
+        if len(items) >= max_results * 2:
             break
+        added_this_query = 0
         try:
             d = DDGS()
-            raw_results = list(d.text(sq, region="il-he", max_results=max_results))
+            raw_results = list(d.text(sq, region="il-he", max_results=per_query_cap + 2))
             for r in raw_results:
                 raw_url = r.get("href", "")
                 real_url = clean_target_url(raw_url)
@@ -220,8 +236,9 @@ def search_israeli_marketplace(query: str, category: str = "all", max_results: i
                     "is_live": True,
                     "_priority": source_meta["priority"]
                 })
+                added_this_query += 1
                 
-                if len(items) >= max_results * 2:
+                if added_this_query >= per_query_cap:
                     break
         except Exception as e:
             print(f"[SCRAPER WARN] Query '{sq}' failed: {e}")
