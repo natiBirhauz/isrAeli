@@ -45,31 +45,66 @@ def extract_location(text: str) -> str:
             return city
     return "כל הארץ"
 
-def extract_source_info(url: str) -> Dict[str, str]:
-    """Extracts platform source name and brand badge color."""
+BLOCKED_DOMAINS = (
+    "reddit.com", "wikipedia.org", "wiktionary.org", "youtube.com", "youtu.be",
+    "facebook.com", "instagram.com", "tiktok.com", "twitter.com", "x.com",
+    "quora.com", "pinterest.com", "linkedin.com", "medium.com", "fandom.com",
+    "ynet.co.il", "mako.co.il", "haaretz.co.il", "calcalist.co.il", "globes.co.il",
+    "themarker.com", "israelhayom.co.il", "maariv.co.il", "kan.org.il", "n12.co.il",
+    "gov.il", "knesset.gov.il", "imdb.com", "tripadvisor.com"
+)
+
+ISRAELI_MARKETPLACE_DOMAINS = {
+    "yad2.co.il": {"source": "יד2", "badge_color": "orange", "icon": "yad2", "priority": 10},
+    "madlan.co.il": {"source": "מדלן", "badge_color": "purple", "icon": "madlan", "priority": 10},
+    "homeless.co.il": {"source": "הומלס", "badge_color": "blue", "icon": "homeless", "priority": 9},
+    "komo.co.il": {"source": "קומו", "badge_color": "blue", "icon": "komo", "priority": 9},
+    "winwin.co.il": {"source": "WinWin", "badge_color": "indigo", "icon": "winwin", "priority": 9},
+    "ad.co.il": {"source": "לוח ad", "badge_color": "indigo", "icon": "ad", "priority": 9},
+    "alljobs.co.il": {"source": "AllJobs", "badge_color": "sky", "icon": "alljobs", "priority": 10},
+    "drushim.co.il": {"source": "דרושים IL", "badge_color": "teal", "icon": "drushim", "priority": 10},
+    "jobmaster.co.il": {"source": "JobMaster", "badge_color": "teal", "icon": "jobmaster", "priority": 9},
+    "carwiz.co.il": {"source": "Carwiz", "badge_color": "red", "icon": "carwiz", "priority": 10},
+    "focusnet.co.il": {"source": "לוח פוקוס", "badge_color": "amber", "icon": "focusnet", "priority": 9},
+    "zap.co.il": {"source": "זאפ השוואת מחירים", "badge_color": "yellow", "icon": "zap", "priority": 10},
+    "ksp.co.il": {"source": "KSP", "badge_color": "blue", "icon": "ksp", "priority": 10},
+    "ivory.co.il": {"source": "אייבורי", "badge_color": "sky", "icon": "ivory", "priority": 10},
+    "bug.co.il": {"source": "באג", "badge_color": "red", "icon": "bug", "priority": 9},
+    "lastprice.co.il": {"source": "LastPrice", "badge_color": "purple", "icon": "lastprice", "priority": 9},
+    "wallashops.co.il": {"source": "וואלה שופס", "badge_color": "indigo", "icon": "wallashops", "priority": 9},
+    "kravitz.co.il": {"source": "קרביץ", "badge_color": "amber", "icon": "kravitz", "priority": 9},
+    "officedepot.co.il": {"source": "אופיס דיפו", "badge_color": "red", "icon": "officedepot", "priority": 9},
+    "ikea.com": {"source": "IKEA ישראל", "badge_color": "yellow", "icon": "ikea", "priority": 9},
+    "ace.co.il": {"source": "ACE", "badge_color": "red", "icon": "ace", "priority": 9},
+    "homecenter.co.il": {"source": "הום סנטר", "badge_color": "orange", "icon": "homecenter", "priority": 9},
+    "azrieli.com": {"source": "עזריאלי אונליין", "badge_color": "purple", "icon": "azrieli", "priority": 9},
+    "super-pharm.co.il": {"source": "סופר-פארם", "badge_color": "sky", "icon": "superpharm", "priority": 9},
+    "shufersal.co.il": {"source": "שופרסל אונליין", "badge_color": "red", "icon": "shufersal", "priority": 9},
+    "payngo.co.il": {"source": "מחסני חשמל", "badge_color": "amber", "icon": "payngo", "priority": 9},
+}
+
+
+def is_blocked_url(url: str) -> bool:
+    """Blocks non-marketplace noise sites like Reddit, Wikipedia, social media, news, and login pages."""
+    parsed = urlparse(url)
+    domain = parsed.netloc.lower()
+    path = parsed.path.lower()
+    if not domain:
+        return True
+    if domain.startswith("auth.") or "/login" in path or "/signin" in path:
+        return True
+    return any(domain == bad or domain.endswith("." + bad) for bad in BLOCKED_DOMAINS)
+
+
+def extract_source_info(url: str) -> Dict[str, Any]:
+    """Extracts platform source name, brand badge color, and marketplace priority."""
     domain = urlparse(url).netloc.lower()
-    
-    if 'yad2.co.il' in domain:
-        return {"source": "יד2", "badge_color": "orange", "icon": "yad2"}
-    elif 'madlan.co.il' in domain:
-        return {"source": "מדלן", "badge_color": "purple", "icon": "madlan"}
-    elif 'homeless.co.il' in domain:
-        return {"source": "הומלס", "badge_color": "blue", "icon": "homeless"}
-    elif 'alljobs.co.il' in domain:
-        return {"source": "AllJobs", "badge_color": "sky", "icon": "alljobs"}
-    elif 'drushim.co.il' in domain:
-        return {"source": "דרושים IL", "badge_color": "teal", "icon": "drushim"}
-    elif 'carwiz.co.il' in domain:
-        return {"source": "Carwiz", "badge_color": "red", "icon": "carwiz"}
-    elif 'focusnet.co.il' in domain:
-        return {"source": "לוח פוקוס", "badge_color": "amber", "icon": "focusnet"}
-    elif 'zap.co.il' in domain:
-        return {"source": "זאפ השוואת מחירים", "badge_color": "yellow", "icon": "zap"}
-    elif 'ad.co.il' in domain:
-        return {"source": "לוח ad", "badge_color": "indigo", "icon": "ad"}
-    
+    for dom_key, meta in ISRAELI_MARKETPLACE_DOMAINS.items():
+        if dom_key in domain:
+            return meta
     clean_name = domain.replace("www.", "").split(".")[0].capitalize() if domain else ""
-    return {"source": clean_name or "אתר אינטרנט", "badge_color": "gray", "icon": "globe"}
+    priority = 5 if domain.endswith(".co.il") or domain.endswith(".org.il") else 1
+    return {"source": clean_name or "אתר אינטרנט", "badge_color": "gray", "icon": "globe", "priority": priority}
 
 def clean_target_url(raw_url: str) -> str:
     """Unwraps redirect URLs and ensures only safe http/https schemes."""
@@ -92,11 +127,10 @@ def build_search_queries(query: str, category: str = "all") -> List[str]:
     """Builds valid targeted search queries for Israeli platforms."""
     q = query.strip()
     words = q.split()
-    short_q = " ".join(words[:3]) if len(words) > 3 else q
+    short_q = " ".join(words[:6]) if len(words) > 6 else q
 
     queries = []
     cat = (category or "all").lower()
-    has_secondhand_term = "יד שניה" in q or "יד שנייה" in q
 
     # Resolve category if "all" or "general"
     if cat in ("all", "general"):
@@ -110,26 +144,26 @@ def build_search_queries(query: str, category: str = "all") -> List[str]:
             cat = "secondhand"
 
     if cat == "apartment":
-        queries.append(f"{q} יד2")
         queries.append(f"site:yad2.co.il {short_q}")
-        queries.append(f"דירות {short_q} מדלן")
+        queries.append(f"site:madlan.co.il {short_q}")
+        queries.append(f"{short_q} מחיר יד2 מדלן")
     elif cat == "car":
-        queries.append(q if has_secondhand_term else f"{q} יד שניה")
-        queries.append(f"רכב {short_q} למכירה")
         queries.append(f"site:yad2.co.il {short_q}")
-        queries.append(f"לוח פוקוס {short_q}")
+        queries.append(f"site:focusnet.co.il {short_q}")
+        queries.append(f"רכב {short_q} למכירה מחיר")
     elif cat == "job":
-        queries.append(f"דרושים {q}")
-        queries.append(f"דרושים {short_q}")
         queries.append(f"site:drushim.co.il {short_q}")
         queries.append(f"site:alljobs.co.il {short_q}")
+        queries.append(f"דרושים {short_q} משרות")
     elif cat == "secondhand":
-        queries.append(q if has_secondhand_term else f"{q} יד שניה")
+        queries.append(f"site:zap.co.il {short_q}")
+        queries.append(f"{short_q} מחיר לקנייה ישראל")
         queries.append(f"site:yad2.co.il {short_q}")
     else:
-        queries.append(q if has_secondhand_term else f"{q} יד שניה")
-        queries.append(f"יד2 {short_q}")
-        queries.append(f"site:yad2.co.il {short_q}")
+        queries.append(f"site:zap.co.il {short_q}")
+        queries.append(f"{short_q} מחיר לקנייה ישראל")
+        queries.append(f"site:kravitz.co.il {short_q}")
+        queries.append(f"site:ksp.co.il {short_q}")
 
     return queries
 
@@ -151,14 +185,13 @@ def search_israeli_marketplace(query: str, category: str = "all", max_results: i
         if len(items) >= max_results:
             break
         try:
-            # Use fresh DDGS client per query attempt
             d = DDGS()
-            raw_results = list(d.text(sq, max_results=max_results))
+            raw_results = list(d.text(sq, region="il-he", max_results=max_results))
             for r in raw_results:
                 raw_url = r.get("href", "")
                 real_url = clean_target_url(raw_url)
                 
-                if not real_url or real_url in seen_urls:
+                if not real_url or real_url in seen_urls or is_blocked_url(real_url):
                     continue
                     
                 title = (r.get("title") or "").strip()
@@ -184,24 +217,25 @@ def search_israeli_marketplace(query: str, category: str = "all", max_results: i
                     "source": source_meta["source"],
                     "badge_color": source_meta["badge_color"],
                     "icon": source_meta["icon"],
-                    "is_live": True
+                    "is_live": True,
+                    "_priority": source_meta["priority"]
                 })
                 
-                if len(items) >= max_results:
+                if len(items) >= max_results * 2:
                     break
         except Exception as e:
-            # Silently continue to next query fallback
+            print(f"[SCRAPER WARN] Query '{sq}' failed: {e}")
             continue
 
     # Fallback if no results were found on the targeted queries
     if not items:
         try:
             d = DDGS()
-            fallback_q = f"{cleaned_query} ישראל"
-            raw_results = list(d.text(fallback_q, max_results=6))
+            fallback_q = f"{cleaned_query} מחיר ישראל -site:reddit.com -site:wikipedia.org"
+            raw_results = list(d.text(fallback_q, region="il-he", max_results=8))
             for r in raw_results:
                 real_url = clean_target_url(r.get("href", ""))
-                if not real_url or real_url in seen_urls:
+                if not real_url or real_url in seen_urls or is_blocked_url(real_url):
                     continue
                 title = (r.get("title") or "").strip()
                 body = (r.get("body") or "").strip()
@@ -218,9 +252,14 @@ def search_israeli_marketplace(query: str, category: str = "all", max_results: i
                     "source": source_meta["source"],
                     "badge_color": source_meta["badge_color"],
                     "icon": source_meta["icon"],
-                    "is_live": True
+                    "is_live": True,
+                    "_priority": source_meta["priority"]
                 })
         except Exception as e:
             print(f"[SCRAPER WARN] Fallback search failed: {e}")
 
-    return items
+    # Sort verified Israeli marketplace & e-commerce domains first, then strip internal key
+    items.sort(key=lambda x: (x.get("_priority", 0), x.get("price") != "פנה למודעה"), reverse=True)
+    for item in items:
+        item.pop("_priority", None)
+    return items[:max_results]

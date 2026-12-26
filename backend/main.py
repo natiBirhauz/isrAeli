@@ -1,4 +1,5 @@
 import sys
+import time
 
 # Ensure UTF-8 stdout on Windows to prevent UnicodeEncodeError on Hebrew prints
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
@@ -26,6 +27,10 @@ CATEGORY_HE_MAP = {
     "general": "כללי",
     "all": "הכל",
 }
+
+# In-memory 5-minute TTL cache to speed up repeated searches & avoid DDGS rate limits
+SEARCH_CACHE: Dict[str, tuple] = {}
+SEARCH_CACHE_TTL_SEC = 300
 
 # --- Pydantic Data Models ---
 class ScrapedItem(BaseModel):
@@ -109,6 +114,12 @@ def search(
 
     print(f"\n[API] Received search query: '{query_text}' | Category: '{category}'")
 
+    cache_key = f"{category}:{query_text.lower()}"
+    cached = SEARCH_CACHE.get(cache_key)
+    if cached and (time.time() - cached[0]) < SEARCH_CACHE_TTL_SEC:
+        print(f"[API] Cache hit for '{cache_key}'")
+        return cached[1]
+
     # 1. Parse intent and extract filters using Zero-Key NLP engine
     detected_cat, filters = parse_query_offline(query_text)
     
@@ -133,5 +144,10 @@ def search(
         total_results=len(scraped_results),
         results=[ScrapedItem(**item) for item in scraped_results]
     )
+
+    if scraped_results:
+        if len(SEARCH_CACHE) > 200:
+            SEARCH_CACHE.clear()
+        SEARCH_CACHE[cache_key] = (time.time(), response_data)
 
     return response_data
