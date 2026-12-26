@@ -68,51 +68,66 @@ def extract_source_info(url: str) -> Dict[str, str]:
     elif 'ad.co.il' in domain:
         return {"source": "לוח ad", "badge_color": "indigo", "icon": "ad"}
     
-    clean_name = domain.replace("www.", "").split(".")[0].capitalize()
-    return {"source": clean_name, "badge_color": "gray", "icon": "globe"}
+    clean_name = domain.replace("www.", "").split(".")[0].capitalize() if domain else ""
+    return {"source": clean_name or "אתר אינטרנט", "badge_color": "gray", "icon": "globe"}
 
 def clean_target_url(raw_url: str) -> str:
-    """Unwraps redirect URLs to ensure direct navigation."""
+    """Unwraps redirect URLs and ensures only safe http/https schemes."""
     if not raw_url:
         return ""
-    if "uddg=" in raw_url:
+    url = raw_url
+    if "uddg=" in url:
         try:
-            parsed = urllib.parse.parse_qs(urllib.parse.urlparse(raw_url).query)
+            parsed = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
             if "uddg" in parsed:
-                return parsed["uddg"][0]
+                url = parsed["uddg"][0]
         except Exception:
             pass
-    return raw_url
+    scheme = urlparse(url).scheme.lower()
+    if scheme not in ("http", "https"):
+        return ""
+    return url
 
 def build_search_queries(query: str, category: str = "all") -> List[str]:
     """Builds valid targeted search queries for Israeli platforms."""
     q = query.strip()
     words = q.split()
-    # Core keywords without extra adjectives if query is long
     short_q = " ".join(words[:3]) if len(words) > 3 else q
 
     queries = []
     cat = (category or "all").lower()
-    
-    if cat == "apartment" or any(w in q for w in ["דירה", "חדר", "שכירות", "להשכרה", "למכירה", "נדלן", "נדל\"ן"]):
-        queries.append(f"{q} יד שניה")
+    has_secondhand_term = "יד שניה" in q or "יד שנייה" in q
+
+    # Resolve category if "all" or "general"
+    if cat in ("all", "general"):
+        if any(w in q for w in ["דירה", "דירת", "חדר", "שכירות", "להשכרה", "נדלן", "נדל\"ן", "נדל״ן"]):
+            cat = "apartment"
+        elif any(w in q for w in ["רכב", "מכונית", "טויוטה", "מאזדה", "יונדאי", "קיה", "רכבים", "קילומטר"]):
+            cat = "car"
+        elif any(w in q for w in ["משרה", "עבודה", "דרושים", "הייטק", "מפתח", "מתכנת", "שכר", "סטודנט"]):
+            cat = "job"
+        elif any(w in q for w in ["יד שניה", "יד שנייה", "אייפון", "ספה", "מקרר", "מחשב", "ריהוט"]):
+            cat = "secondhand"
+
+    if cat == "apartment":
+        queries.append(f"{q} יד2")
         queries.append(f"site:yad2.co.il {short_q}")
         queries.append(f"דירות {short_q} מדלן")
-    elif cat == "car" or any(w in q for w in ["רכב", "מכונית", "טויוטה", "מאזדה", "יונדאי", "קיה", "רכבים", "קילומטר"]):
-        queries.append(f"{q} יד שניה")
+    elif cat == "car":
+        queries.append(q if has_secondhand_term else f"{q} יד שניה")
         queries.append(f"רכב {short_q} למכירה")
         queries.append(f"site:yad2.co.il {short_q}")
         queries.append(f"לוח פוקוס {short_q}")
-    elif cat == "job" or any(w in q for w in ["משרה", "עבודה", "דרושים", "הייטק", "מפתח", "מתכנת", "שכר", "סטודנט"]):
+    elif cat == "job":
         queries.append(f"דרושים {q}")
         queries.append(f"דרושים {short_q}")
         queries.append(f"site:drushim.co.il {short_q}")
         queries.append(f"site:alljobs.co.il {short_q}")
-    elif cat == "secondhand" or any(w in q for w in ["יד שניה", "יד שנייה", "אייפון", "ספה", "מקרר", "מחשב", "ריהוט"]):
-        queries.append(f"{q} יד שניה")
+    elif cat == "secondhand":
+        queries.append(q if has_secondhand_term else f"{q} יד שניה")
         queries.append(f"site:yad2.co.il {short_q}")
     else:
-        queries.append(f"{q} יד שניה")
+        queries.append(q if has_secondhand_term else f"{q} יד שניה")
         queries.append(f"יד2 {short_q}")
         queries.append(f"site:yad2.co.il {short_q}")
 
@@ -188,21 +203,24 @@ def search_israeli_marketplace(query: str, category: str = "all", max_results: i
                 real_url = clean_target_url(r.get("href", ""))
                 if not real_url or real_url in seen_urls:
                     continue
-                seen_urls.add(real_url)
                 title = (r.get("title") or "").strip()
                 body = (r.get("body") or "").strip()
+                if not title or any(bad in (title + body) for bad in ["Are you for real", "Radware", "Captcha Digest", "Access Denied"]):
+                    continue
+                seen_urls.add(real_url)
+                source_meta = extract_source_info(real_url)
                 items.append({
                     "title": title,
                     "description": body,
-                    "price": extract_price(body) or "פנה למודעה",
+                    "price": extract_price(body) or extract_price(title) or "פנה למודעה",
                     "location": extract_location(title + " " + body),
                     "url": real_url,
-                    "source": extract_source_info(real_url)["source"],
-                    "badge_color": extract_source_info(real_url)["badge_color"],
-                    "icon": extract_source_info(real_url)["icon"],
+                    "source": source_meta["source"],
+                    "badge_color": source_meta["badge_color"],
+                    "icon": source_meta["icon"],
                     "is_live": True
                 })
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[SCRAPER WARN] Fallback search failed: {e}")
 
     return items

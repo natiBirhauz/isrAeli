@@ -1,4 +1,3 @@
-import os
 import sys
 
 # Ensure UTF-8 stdout on Windows to prevent UnicodeEncodeError on Hebrew prints
@@ -6,10 +5,9 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if sys.stderr and hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Literal
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .scraper import search_israeli_marketplace
@@ -18,8 +16,16 @@ from .ai_engine import (
     get_ai_market_summary,
     GEMINI_API_KEY,
     GROQ_API_KEY,
-    OPENROUTER_API_KEY
 )
+
+CATEGORY_HE_MAP = {
+    "apartment": "נדל״ן ודירות",
+    "car": "רכבים",
+    "job": "דרושים ומשרות",
+    "secondhand": "יד שנייה ומוצרים",
+    "general": "כללי",
+    "all": "הכל",
+}
 
 # --- Pydantic Data Models ---
 class ScrapedItem(BaseModel):
@@ -52,8 +58,8 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -66,7 +72,6 @@ def read_root():
         "free_tier_providers": {
             "gemini_free_tier": bool(GEMINI_API_KEY),
             "groq_free_tier": bool(GROQ_API_KEY),
-            "openrouter_free_tier": bool(OPENROUTER_API_KEY),
             "local_nlp_engine": True
         }
     }
@@ -92,9 +97,11 @@ def get_suggestions():
     }
 
 @app.get("/search", response_model=SearchResponse)
-async def search(
-    q: str = Query(..., description="שאילתת החיפוש בעברית"),
-    category: Optional[str] = Query("all", description="קטגוריה מבוקשת (all, apartment, car, job, secondhand)")
+def search(
+    q: str = Query(..., min_length=1, max_length=200, description="שאילתת החיפוש בעברית"),
+    category: Literal["all", "apartment", "car", "job", "secondhand"] = Query(
+        "all", description="קטגוריה מבוקשת (all, apartment, car, job, secondhand)"
+    )
 ):
     query_text = (q or "").strip()
     if not query_text:
@@ -105,9 +112,9 @@ async def search(
     # 1. Parse intent and extract filters using Zero-Key NLP engine
     detected_cat, filters = parse_query_offline(query_text)
     
-    # Determine effective category
+    # Determine effective category and matching Hebrew label
     effective_cat = category if category and category != "all" else detected_cat
-    category_he = filters.get("category_he", "הכל")
+    category_he = CATEGORY_HE_MAP.get(effective_cat, filters.get("category_he", "הכל"))
 
     # 2. Scrape live, real listings from Israeli marketplaces (Yad2, Madlan, Drushim, etc.)
     scraped_results = search_israeli_marketplace(query=query_text, category=effective_cat, max_results=14)

@@ -19,7 +19,6 @@ except ImportError:
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
 
 # --- Zero-Key Rule-Based Hebrew Intent Parser ---
 def parse_query_offline(query: str) -> Tuple[str, Dict[str, Any]]:
@@ -29,11 +28,11 @@ def parse_query_offline(query: str) -> Tuple[str, Dict[str, Any]]:
     """
     q = query.lower()
     
-    # 1. Real estate / דירות
-    if any(w in q for w in ["דירה", "דירת", "חדר", "חדרים", "שכירות", "להשכרה", "למכירה", "נדלן", "נדל\"ן", "פנטהאוז", "קרקע"]):
+    # 1. Real estate / דירות (avoid generic "למכירה" which also applies to cars/secondhand)
+    if any(w in q for w in ["דירה", "דירת", "חדר", "חדרים", "שכירות", "להשכרה", "נדלן", "נדל\"ן", "נדל״ן", "פנטהאוז", "קרקע", "בית פרטי"]):
         category = "apartment"
         rooms_m = re.search(r'(\d+(?:\.5)?)\s*חדר', q)
-        price_m = re.search(r'(?:עד|בסביבות|סביב)?\s*([\d,]+)\s*(?:₪|ש"ח|שקל)', q)
+        price_m = re.search(r'(?:עד|בסביבות|סביב)?\s*([\d,]+)\s*(?:₪|ש"ח|ש״ח|שקל)', q)
         action = "להשכרה" if "להשכרה" in q or "שכירות" in q else ("למכירה" if "למכירה" in q else "הכל")
         return category, {
             "rooms": rooms_m.group(1) if rooms_m else None,
@@ -46,10 +45,16 @@ def parse_query_offline(query: str) -> Tuple[str, Dict[str, Any]]:
     if any(w in q for w in ["רכב", "מכונית", "טויוטה", "מאזדה", "יונדאי", "קיה", "הונדה", "סקודה", "במוו", "מרצדס", "טסלה", "קילומטר", "אוטו", "יד 2 רכב"]):
         category = "car"
         year_m = re.search(r'(20\d\d|19\d\d)', q)
-        price_m = re.search(r'(?:עד|בסביבות|סביב)?\s*([\d,]+)\s*(?:₪|ש"ח|שקל|אלף)', q)
+        price_m = re.search(r'(?:עד|בסביבות|סביב)?\s*([\d,]+)\s*(₪|ש"ח|ש״ח|שקל|אלף)', q)
+        max_price = None
+        if price_m:
+            raw_num = price_m.group(1).replace(",", "")
+            if raw_num.isdigit():
+                val = int(raw_num) * (1000 if price_m.group(2) == "אלף" else 1)
+                max_price = f"{val:,}"
         return category, {
             "year": year_m.group(1) if year_m else None,
-            "max_price": price_m.group(1) if price_m else None,
+            "max_price": max_price,
             "category_he": "רכבים"
         }
 
@@ -153,16 +158,19 @@ def call_gemini_summary(query: str, category: str, results: List[Dict[str, Any]]
 
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 256}
+        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 512}
     }
 
-    models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+    models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
     for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         req = urllib.request.Request(
             url,
             data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": GEMINI_API_KEY
+            },
             method="POST"
         )
         try:
@@ -213,14 +221,16 @@ def call_groq_summary(query: str, category: str, results: List[Dict[str, Any]]) 
             data=json.dumps(body).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
-                "Authorization": f"Bearer {GROQ_API_KEY}"
+                "Authorization": f"Bearer {GROQ_API_KEY}",
+                "User-Agent": "IsraeliBot/2.0"
             },
             method="POST"
         )
         try:
             with urllib.request.urlopen(req, timeout=10) as response:
                 payload = json.loads(response.read().decode("utf-8"))
-                text = payload.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                choices = payload.get("choices") or []
+                text = choices[0].get("message", {}).get("content", "").strip() if choices else ""
                 if text:
                     print(f"[AI ENGINE] Groq ({model}) generated market summary.")
                     return text
